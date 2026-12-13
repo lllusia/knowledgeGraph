@@ -36,6 +36,7 @@
 #chat-status,#chat-feedback { font:13px/1.55 var(--sans); color:var(--muted) }
 #chat-status::before { content:""; display:inline-block; width:7px; height:7px; background:var(--ochre); border-radius:50%; margin-right:7px }
 #chat-status[data-mode="live"]::before { background:var(--teal) }
+#chat-status[data-mode="error"]::before { background:var(--red) }
 #chat-feedback { padding:8px 0 12px; min-height:40px; overflow-wrap:anywhere }
 #chat-send { flex:none; border:0; background:var(--red); color:white; padding:9px 15px; border-radius:3px; font:15px/1.4 var(--sans); }
 #chat-send:disabled { background:#ddd8cd; color:#5b5a4f; cursor:not-allowed }
@@ -185,7 +186,7 @@ summary { cursor:pointer }
 #chart-data summary,.source-detail summary { min-height:24px }
 @media (max-width:960px) {
   .taskbar input { font-size:16px }
-  .taskbar button,.industry button,.compare-tabs button,.quick-asks button,#chat-send,#jump-compose { min-height:44px }
+  .taskbar button,.industry button,.compare-tabs button,.quick-asks button,#chat-send,#retry-chat-connection,#jump-compose { min-height:44px }
   .taskbar,.taskbar input { align-content:center }
   .source-detail summary { min-height:35px; padding-block:5px }
   .industry { scrollbar-width:thin }

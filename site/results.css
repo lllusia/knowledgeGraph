@@ -1,10 +1,10 @@
 /* The notebook has two distinct modes. Tools never imply an LLM call. */
 #jump-compose { display:none }
 #chat-stop, #apply-settings { border:0; background:var(--ink); color:var(--paper); font:14px var(--sans); padding:11px 14px; border-radius:3px }
-#change-mode,.turn-actions button,.retry-request,.back-to-case,#empty-stocks {
+#change-mode,#retry-chat-connection,.turn-actions button,.retry-request,.back-to-case,#empty-stocks {
   background:none; border:0; font:14px/1.5 var(--sans); color:var(--red-2); padding:6px 0; text-decoration:underline; text-underline-offset:4px;
 }
-#change-mode { margin-left:auto }
+#change-mode,#retry-chat-connection { margin-left:auto }
 #inspect-compose { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); gap:10px; align-items:center; min-height:46px }
 #tool-choice,#edit-args,#args-note { font:15px/1.6 var(--sans); padding:8px 0; width:100%; min-width:0; color:var(--ink); background:var(--paper-light); border:none; text-align:left; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; cursor:pointer }
 #edit-args,#args-note { border-left:1px solid var(--line); padding-left:14px; color:var(--teal) }

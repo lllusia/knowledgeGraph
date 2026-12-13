@@ -40,11 +40,12 @@ def check(browser, base, width, height, out=None):
     page = browser.new_page(viewport={"width": width, "height": height}, locale="zh-CN",
                             reduced_motion="reduce", service_workers="block")
     page.set_default_timeout(12000)
-    errors, external, model = [], [], []
+    errors, external, model, inspections = [], [], [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
     loc = page.locator
     mobile = width <= 1050
     live, fail, fixture = False, False, {}
+    startup_failure = "network"
 
     def intercept(route):
         req = route.request
@@ -52,8 +53,13 @@ def check(browser, base, width, height, out=None):
         if url.netloc != urlsplit(base).netloc:
             external.append(req.url)
             return route.abort()
-        if live and url.path == "/api/research/chat/status":
-            return route.fulfill(json={"available": True})
+        if url.path == "/api/research/chat/status":
+            if startup_failure == "network":
+                return route.abort()
+            if startup_failure == "invalid":
+                return route.fulfill(json={})
+            if live:
+                return route.fulfill(json={"available": True})
         if url.path == "/api/research/chat" and req.method == "POST":
             assert live, "Offline mode attempted a model call"
             body = req.post_data_json
@@ -61,6 +67,8 @@ def check(browser, base, width, height, out=None):
             if fail:
                 return route.fulfill(status=429, json={"detail": "模拟模型限流。"})
             return route.fulfill(json={**fixture, "as_of": body["as_of"], "answer": MARKDOWN})
+        if url.path == "/api/research/chat/inspect" and req.method == "POST":
+            inspections.append(req.post_data_json)
         return route.continue_()
 
     def fits():
@@ -82,7 +90,21 @@ def check(browser, base, width, height, out=None):
     expect(loc(".workbench-link")).to_have_attribute("href", "/chat")
     loc(".workbench-link").click()
     assert urlsplit(page.url).path == "/chat"
+    retry_connection = loc("#retry-chat-connection")
+    expect(loc("#chat-status")).to_have_text("研究服务连接失败")
+    expect(loc("#chat-send")).to_be_disabled()
+    expect(loc("[data-chat-question]").first).to_be_disabled()
+    startup_failure = "invalid"
+    retry_connection.focus()
+    with page.expect_response("**/api/research/chat/status"):
+        retry_connection.press("Enter")
+    expect(loc("#chat-status")).to_have_text("研究服务连接失败")
+    expect(retry_connection).to_be_focused()
+    startup_failure = None
+    retry_connection.press("Enter")
     expect(loc("#chat-status")).to_have_text("离线查证")
+    expect(retry_connection).to_be_hidden()
+    expect(loc("#tool-choice")).to_be_focused()
     expect(loc("#chat-empty h1")).to_have_text("今天，研究什么？")
     expect(loc("#chat-question")).to_be_hidden()
     fits()
@@ -153,6 +175,22 @@ def check(browser, base, width, height, out=None):
     close_folio()
     expect(loc(".open-results").last).to_be_focused()
 
+    # Reload before reopening local history. The displayed results should not rerun a tool.
+    inspection_count = len(inspections)
+    page.reload()
+    expect(loc("#chat-empty")).to_be_visible()
+    loc("#chat-history").click()
+    expect(loc("#chat-history-dialog")).to_be_visible()
+    loc("#chat-history-list .history-open").filter(has_text="AI 加速芯片").first.click()
+    expect(loc("#chat-as-of")).to_have_value("2026-10-12")
+    expect(loc(".forecast-readout")).to_be_visible()
+    expect(loc("#tool-folio")).to_be_hidden()
+    loc(".open-results").last.click()
+    expect(loc("#tool-folio .ink-chart svg path[stroke]")).to_have_count(4)
+    assert len(inspections) == inspection_count
+    close_folio()
+    fits()
+
     # Same route, controlled response, real interaction and date-bounded context.
     live=True
     page.reload()
@@ -201,7 +239,7 @@ def check(browser, base, width, height, out=None):
     assert model[-1] == {"as_of":"2026-10-12","messages":[{"role":"user","content":"只看该日"}]}
     assert not external and not errors, (external,errors)
     page.close()
-    print(f"{width}×{height}: navigation, offline chart/source, Markdown, cutoff, error recovery passed")
+    print(f"{width}×{height}: navigation, startup retry, history, charts/sources, Markdown, cutoff, error recovery passed")
 
 
 def main():

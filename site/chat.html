@@ -29,6 +29,7 @@
     <aside class="notebook" aria-label="研究设置">
       <div class="notebook-inner">
         <button type="button" id="chat-clear">＋ 新对话</button>
+        <button type="button" id="chat-history" aria-haspopup="dialog">历史会话</button>
         <div class="taskbar">
           <label for="chat-as-of">研究日</label>
           <input type="date" id="chat-as-of" value="2026-10-12" required aria-describedby="cutoff-note">
@@ -92,6 +93,7 @@
             </div>
             <div class="research-submit">
               <span id="chat-status" role="status">连接中…</span>
+              <button type="button" id="retry-chat-connection" hidden>重试连接</button>
               <button type="button" id="change-mode" hidden>离线查证</button>
               <button type="submit" id="chat-send" disabled>查证 ↑</button>
               <button type="button" id="chat-stop" hidden>停止等待</button>
@@ -134,11 +136,21 @@
     <button type="button" class="folio-overlay" id="folio-overlay" aria-label="关闭研究底稿" hidden></button>
     <section id="tool-folio" class="tool-folio" aria-label="本轮研究底稿" hidden></section>
   </main>
+  <dialog id="chat-history-dialog" aria-labelledby="history-title">
+    <div class="history-heading">
+      <h2 id="history-title">历史会话</h2>
+      <button type="button" id="close-chat-history" autofocus>关闭</button>
+    </div>
+    <p class="history-note">最近 12 个会话保存在当前浏览器，只保存已完成的问答和底稿。</p>
+    <p id="chat-history-status" role="status"></p>
+    <ul id="chat-history-list"></ul>
+  </dialog>
   <script src="/static/ink.js" defer></script>
   <script src="/static/vendor/marked.umd.js" defer></script>
   <script src="/static/vendor/purify.min.js" defer></script>
   <script src="/static/chat-markdown.js" defer></script>
   <script src="/static/results.js" defer></script>
+  <script src="/static/chat-history.js" defer></script>
   <script src="/static/research-chat.js" defer></script>
 </body>
 </html>

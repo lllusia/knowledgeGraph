@@ -6,9 +6,11 @@
   const form=id("chat-form"), day=id("chat-as-of"), status=id("chat-status"), question=id("chat-question");
   const transcript=id("chat-transcript"), viewport=id("chat-viewport"), empty=id("chat-empty");
   const submit=id("chat-send"), stop=id("chat-stop"), toggle=id("change-mode"), feedback=id("chat-feedback");
+  const retryConnection=id("retry-chat-connection");
   const choice=id("tool-choice"), edit=id("edit-args"), dialog=id("tool-options");
   const prompts=[...document.querySelectorAll("[data-chat-question]")];
   const workspace=id("workspace"), compactFolio=window.matchMedia("(max-width:1050px)");
+  const savedChats=window.FinChatHistory, historyButton=id("chat-history");
   const presetMode=id("preset-mode");
   // In chat mode these fill an editable prompt; they never send a model request on click.
   const examples=[
@@ -43,7 +45,9 @@
   const stockTools=["business_graph","compare_forecast","market_history","filing_metrics","filing_trend","shadow_signal"];
   const noArgs=["benchmark","backtest","research_scope","shadow_review","event_path"];
   let currentDay=day.value, companies=[], businesses=[], selected=[], history=[], context, running;
-  let business="", industryQuery="", period="", days=20, daily=false, live=false, ready=false, offline=true;
+  let business="", industryQuery="", period="", days=20, daily=false, live=false, offline=true;
+  let connection="checking";
+  let savedSession, sessionSaved;
   let disclosureArgs=null;
   const disclosureInput=()=>{
     const symbol=id("disclosure-symbol").value.trim().toUpperCase();
@@ -70,25 +74,31 @@
     return (names(selected)||"选择公司") + (tool==="market_history" ? " · "+days+" 日" : "");
   }
   function sync() {
-    const working=Boolean(running), tool=choice.value;
+    const working=Boolean(running), tool=choice.value, ready=connection==="ready";
     day.disabled=working;
     id("chat-clear").disabled=working;
+    if (historyButton) historyButton.disabled=working || connection==="checking";
     submit.disabled=working || !ready || !uiDate() || (!offline && (!live || !question.value.trim()));
-    question.disabled=working || offline;
+    question.disabled=working || !ready || offline;
     id("model-compose").hidden=offline;
     id("inspect-compose").hidden=!offline;
     stop.hidden=!working;
-    submit.hidden=working;
+    submit.hidden=working || connection==="failed";
     submit.textContent=offline ? "查证 ↑" : "发送问题 ↑";
-    status.textContent=!ready ? "检查连接…" : offline ? "离线查证" : "模型对话";
-    status.dataset.mode=offline ? "archive" : "live";
+    status.textContent={
+      checking:"检查连接…",
+      failed:"研究服务连接失败",
+      ready:offline ? "离线查证" : "模型对话",
+    }[connection];
+    status.dataset.mode=connection==="failed" ? "error" : ready && !offline ? "live" : "archive";
+    retryConnection.hidden=connection!=="failed";
     toggle.hidden=!live;
     toggle.disabled=working;
     toggle.textContent=offline?"切回对话":"直接查证";
     if (presetMode) presetMode.textContent=!ready ? "研究示例" : offline ? "本地归档示例 · 不调用模型" : "问题示例 · 选中后可编辑";
     transcript.querySelectorAll(".compare-leaders,.local-rescue,.retry-request").forEach(b=>b.disabled=working);
-    choice.disabled=working;
-    edit.disabled=working;
+    choice.disabled=working || !ready;
+    edit.disabled=working || !ready;
     edit.hidden=!offline || noArgs.includes(tool);
     edit.textContent=optionsLabel() + " ▾";
     edit.title=optionsLabel();
@@ -104,6 +114,7 @@
       }
     });
     document.querySelectorAll("[data-case],#folio-case,#case-select").forEach(b=>b.disabled=working);
+    id("jump-compose").disabled=!ready;
     id("jump-compose").textContent=offline?"查证 ↓":"提问 ↓";
   }
   function hint() {
@@ -112,6 +123,7 @@
   function reset() {
     currentDay=day.value;
     history=[]; context=undefined;
+    savedSession=undefined; sessionSaved=false;
     empty.hidden=false;
     transcript.replaceChildren();
     clear();
@@ -271,6 +283,48 @@
     transcript.append(node);
     return node;
   }
+  function userTurn(req) {
+    const row=turn("user",req.inspect?"本地查询":"你的问题",el("p","research-answer",displayLabel(req)));
+    if (workspace && req.inspect) row.classList.add("archive-query");
+    return row;
+  }
+  function saveTurn(req,payload) {
+    if (!savedChats || payload.as_of!==currentDay) return;
+    const record={
+      label:req.label, inspect:req.inspect, sideLookup:req.sideLookup, focusChart:req.focusChart,
+      body:{as_of:req.body.as_of,tool:req.body.tool},
+    };
+    const result=savedChats.save(savedSession,{req:record,payload},context,offline?"archive":"model",displayLabel(req));
+    savedSession=result.session;
+    sessionSaved=result.saved;
+  }
+  function restoreSession(session) {
+    if (question.value.trim() && !confirm("切换会话会舍弃当前未发送的草稿。继续吗？")) return false;
+    question.value="";
+    day.value=session.day;
+    if (period>session.day) period="";
+    reset();
+    offline=!live || session.mode==="archive";
+    try {
+      for (const {req,payload} of session.turns) {
+        userTurn(req);
+        render(payload,req,{restoring:true});
+        if (!req.inspect) history.push({role:"user",content:req.label},{role:"assistant",content:payload.answer.slice(0,5900)});
+      }
+    } catch {
+      reset();
+      throw Error("无法恢复此会话。");
+    }
+    savedSession=session; sessionSaved=true;
+    context=session.context?.as_of===session.day ? session.context : undefined;
+    feedback.textContent="已恢复 "+session.day+" 的会话与底稿。";
+    sync();
+    requestAnimationFrame(()=>{
+      viewport.scrollTop=viewport.scrollHeight;
+      viewport.focus({preventScroll:true});
+    });
+    return true;
+  }
   function overview(payload,view,tool) {
     const data=payload.data;
     if (tool==="industry_evidence") {
@@ -377,7 +431,7 @@
     out.append(result,el("p","origin-note","归档模拟 · 数值为累计收益率预测，并非上涨概率。"));
     return out;
   }
-  function render(payload,req,partial=false) {
+  function render(payload,req,{partial=false,restoring=false}={}) {
     const view=snapshot(payload,req.body.as_of);
     const title=partial?"已查证部分 · 模型中断":req.inspect?"离线查证":"FinGraghAgent";
     const content=partial?el("p","research-answer","模型没有完成回答。下列数据来自已成功的工具。"):
@@ -412,8 +466,8 @@
         if (compare) actions.append(compare);
       }
       actions.append(openButton);
-      if (!workspace || !compactFolio.matches || req.focusChart) show(openButton);
-    } else clear();
+      if (!restoring && (!workspace || !compactFolio.matches || req.focusChart)) show(openButton);
+    } else if (!restoring) clear();
     if (!partial && !req.inspect) {
       const copy=button("copy-turn","复制回答",async()=>{
         try {
@@ -425,8 +479,10 @@
       actions.append(copy);
     }
     row.append(actions);
-    moveTo(row);
-    if (req.focusChart && view.artifacts.length) requestAnimationFrame(()=>{ if (row.isConnected && !id("tool-folio").hidden) focusFolio(); });
+    if (!restoring) {
+      moveTo(row);
+      if (req.focusChart && view.artifacts.length) requestAnimationFrame(()=>{ if (row.isConnected && !id("tool-folio").hidden) focusFolio(); });
+    }
     return row;
   }
   function modelRequest(text) {
@@ -438,7 +494,7 @@
     return {inspect:false,body,label:text};
   }
   async function run(req) {
-    if (running || req.body.as_of!==day.value) return;
+    if (running || connection!=="ready" || req.body.as_of!==day.value) return;
     const controller=new AbortController();
     const started=Date.now();
     running=controller;
@@ -448,8 +504,7 @@
     const follow=form.contains(launcher) || empty.contains(launcher) ||
       (transcript.contains(launcher) && launcher.matches("button"));
     let result;
-    const user=turn("user",req.inspect?"本地查询":"你的问题",el("p","research-answer",displayLabel(req)));
-    if (workspace && req.inspect) user.classList.add("archive-query");
+    const user=userTurn(req);
     const working=el("p","pending-note",req.inspect?"正在读取本地归档…":"正在研究…");
     user.append(working);
     moveTo(user);
@@ -469,7 +524,7 @@
       const data=await response.json().catch(()=>null);
       if (controller.signal.aborted) throw Error();
       if (!response.ok) {
-        if (!req.inspect && data?.partial?.as_of===req.body.as_of) render(data.partial,req,true);
+        if (!req.inspect && data?.partial?.as_of===req.body.as_of) render(data.partial,req,{partial:true});
         const detail=typeof data?.detail==="string"?data.detail.slice(0,520):"研究请求未完成（"+response.status+"）。";
         throw new Error(detail,{cause:"display"});
       }
@@ -485,8 +540,11 @@
       if (!req.sideLookup && (!req.inspect || !question.value.trim()) && data.research_context?.as_of===req.body.as_of) {
         context=data.research_context;
       }
+      saveTurn(req,data);
       feedback.textContent=workspace && offline && req.inspect ? "" : req.sideLookup && !offline ? "已读取本地档案，未调用模型。对话仍保留原上下文。" :
-        req.inspect ? "查证完成。可切换工具或修改研究对象。" : "按相同研究日追问。切换日期会清空当前对话。";
+        req.inspect ? "查证完成。可切换工具或修改研究对象。" :
+          savedChats ? "按相同研究日追问。切换日期会开启新对话。" : "按相同研究日追问。切换日期会清空当前对话。";
+      if (savedSession && !sessionSaved) feedback.textContent += " 本轮未能保存到浏览器。";
     } catch (error) {
       if (!req.inspect) question.value=req.label;
       const warning=controller.signal.aborted ? (controller.signal.reason==="timeout"?"请求等待超时。":"已停止等待。") :
@@ -517,7 +575,7 @@
   }
   form.onsubmit=event=>{
     event.preventDefault();
-    if (running || !ready || !uiDate()) return;
+    if (running || connection!=="ready" || !uiDate()) return;
     if (currentDay!==day.value) reset();
     if (offline) {
       const args=argumentsFor(choice.value);
@@ -528,13 +586,20 @@
   };
   stop.onclick=()=>running?.abort("cancel");
   id("chat-clear").onclick=()=>{ question.value=""; reset(); focusInput(); };
+  if (savedChats && historyButton) historyButton.onclick=()=>savedChats.open(savedSession?.id,restoreSession,deleted=>{
+    if (savedSession?.id===deleted) {
+      question.value="";
+      reset();
+    }
+  });
   day.addEventListener("change",()=>{
     if (!uiDate()) { sync(); return; }
     if (period>day.value) period="";
     const hadTurns=transcript.childElementCount>0;
     if (currentDay!==day.value) {
+      const canRestore=sessionSaved;
       reset();
-      if (hadTurns) feedback.textContent="研究日已切换，对话与上一轮底稿已清空。";
+      if (hadTurns) feedback.textContent="研究日已切换，当前对话已清空。"+(canRestore?"已完成的问答可从历史会话找回。":"");
     }
     sync();
   });
@@ -584,20 +649,31 @@
     const timer=setTimeout(()=>controller.abort(),12000);
     try {
       const response=await fetch(url,{cache:"no-store",signal:controller.signal});
-      return response.ok ? await response.json() : {};
-    } catch { return {}; }
+      return response.ok ? await response.json() : null;
+    } catch { return null; }
     finally { clearTimeout(timer); }
   }
   async function check() {
+    const focusRetry=document.activeElement===retryConnection;
+    connection="checking";
+    status.removeAttribute("title");
     sync();
     const [config,options]=await Promise.all([read("/api/research/chat/status"),read("/api/stocks/peers/options")]);
-    live=config?.available===true;
+    if (typeof config?.available!=="boolean") {
+      connection="failed";
+      sync();
+      if (focusRetry && document.activeElement===document.body) retryConnection.focus();
+      return;
+    }
+    live=config.available;
     const directory=Array.isArray(config?.universe)&&config.universe.length?config.universe:options?.companies;
     companies=Array.isArray(directory)?directory.filter(c=>typeof c?.name==="string" && typeof c.symbol==="string"):[];
     businesses=Array.isArray(options?.categories)?options.categories.map(c=>c?.label).filter(s=>typeof s==="string"):[];
-    ready=true; offline=!live;
+    connection="ready"; offline=!live || savedSession?.mode==="archive";
     if (typeof config?.reason==="string") status.title=config.reason;
     hint(); sync();
+    if (focusRetry && document.activeElement===document.body) focusInput();
   }
+  retryConnection.onclick=check;
   check();
 })();
